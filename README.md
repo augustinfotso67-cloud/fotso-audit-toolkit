@@ -106,6 +106,51 @@ print("Probability of loss:", mc["p_loss"])
 A strategy with fewer than **30 trades** is never `DEPLOYABLE`: the sample is
 too small to tell edge from luck, so it is capped at `NEEDS REVISION`.
 
+### Red flags — FOTSO Audit Methodology v1.0 (6 dimensions)
+
+On top of the thresholds, `compute_all_metrics` runs automatic red-flag checks
+and stores them in `metrics["red_flags"]`. One **major** flag forces
+`UNUSABLE`; any **minor** flag caps the verdict at `NEEDS REVISION`.
+
+| Dimension | Detected automatically | Recorded by the auditor (`manual_flag`) |
+|---|---|---|
+| 1 · Statistics | Profit factor > 4 (minor), > 10 (major); abnormal streak alternation | — |
+| 2 · Trade behaviour | Martingale: lots ×1.5 after losses (major); > 5 positions open at once (minor) | — |
+| 3 · Technical security | — | `dll_imports`, `unknown_webrequest` (major); `opaque_binary` |
+| 4 · Transparency | — | `unverifiable_track_record` (major); `real_vs_demo_unclear`, `anonymous_developer` |
+| 5 · Durability | Sample < 6 months; 100% on one instrument | — |
+| 6 · Marketing claims | Win rate > 90%; max drawdown < 1% | `guru_language`, `pushes_to_private`, `extreme_leverage`, `abusive_fees` |
+
+```python
+from fotso_audit import manual_flag, generate_audit_report
+
+report = generate_audit_report(
+    metrics,
+    strategy_name="Some EA",
+    manual_flags=[manual_flag("dll_imports", "installer asks for it")],
+)
+```
+
+### Sharpe on daily returns
+
+When trades have a `close_time`, Sharpe, Sortino and Calmar are computed on
+**daily returns over business days** (flat days included), so that
+`periods_per_year=252` means what it says. Without close times the toolkit
+falls back to per-trade returns, and the report says which basis it used.
+
+### Live monitoring
+
+```python
+from fotso_audit import compare_live_to_backtest
+
+res = compare_live_to_backtest(live_trades, backtest_trades, kill_switch_dd=0.05)
+print(res["action"], res["alerts"])   # CONTINUE / WATCH / STOP
+```
+
+Alerts: live drawdown > 1.5× backtest drawdown (STOP), drawdown at 80% of the
+kill-switch limit (STOP), expectancy below half the backtest's, win rate more
+than 10 points below the backtest's.
+
 These thresholds are intentionally conservative for retail deployment.
 You are welcome to adjust them in your own usage by post-processing the
 `metrics` dict before calling `audit_verdict`.
@@ -130,7 +175,10 @@ You are welcome to adjust them in your own usage by post-processing the
 | `z_score_streaks(trades)` | Wald-Wolfowitz runs test on win/loss signs |
 | `monte_carlo_bootstrap(returns, n)` | Bootstrap distribution of final P&L |
 | `compute_all_metrics(df)` | Compute the full FOTSO metric suite |
-| `audit_verdict(metrics)` | Deterministic verdict + reasons |
+| `detect_red_flags(df, metrics)` | Automatic red flags (dimensions 1, 2, 5, 6) |
+| `manual_flag(code, note)` | Red flag found by the auditor (dimensions 3, 4, 6) |
+| `compare_live_to_backtest(live, bt)` | Live monitoring alerts + CONTINUE / WATCH / STOP |
+| `audit_verdict(metrics, manual_flags)` | Deterministic verdict + reasons |
 | `generate_audit_report(metrics)` | Markdown or plain-text report |
 
 ---
