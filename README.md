@@ -103,6 +103,9 @@ print("Probability of loss:", mc["p_loss"])
 
 (Any single failure in the `DEPLOYABLE` row downgrades to the next tier.)
 
+A strategy with fewer than **30 trades** is never `DEPLOYABLE`: the sample is
+too small to tell edge from luck, so it is capped at `NEEDS REVISION`.
+
 These thresholds are intentionally conservative for retail deployment.
 You are welcome to adjust them in your own usage by post-processing the
 `metrics` dict before calling `audit_verdict`.
@@ -135,7 +138,14 @@ You are welcome to adjust them in your own usage by post-processing the
 ## Testing
 
 ```bash
-pytest tests/
+pip install -e ".[dev]"
+pytest
+```
+
+Run the end-to-end example:
+
+```bash
+python examples/audit_example.py
 ```
 
 The bundled tests cover the metrics module against known-value fixtures.

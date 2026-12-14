@@ -42,9 +42,25 @@ VERDICT_UNUSABLE = "UNUSABLE"
 # Verdict synthesis
 # ──────────────────────────────────────────────────────────────────────
 
+MIN_TRADES_FOR_DEPLOYABLE = 30
+
+
 def audit_verdict(metrics: dict) -> tuple[str, list[str]]:
     """
     Apply FOTSO methodology to compute a verdict from a metrics dict.
+
+    Thresholds (any single failure downgrades to the next tier):
+
+    ===============  ========  ========  =============
+    Tier             Sharpe    Max DD    Profit factor
+    ===============  ========  ========  =============
+    DEPLOYABLE       >= 0.70   <= 10%    >= 1.10
+    NEEDS REVISION   >= 0.50   <= 20%    >= 1.00
+    UNUSABLE         otherwise
+    ===============  ========  ========  =============
+
+    A strategy with fewer than ``MIN_TRADES_FOR_DEPLOYABLE`` trades can never
+    be DEPLOYABLE: the sample is too small to distinguish edge from luck.
 
     Returns
     -------
@@ -55,33 +71,40 @@ def audit_verdict(metrics: dict) -> tuple[str, list[str]]:
     sharpe = metrics.get("sharpe_ratio", 0.0)
     mdd = metrics.get("max_drawdown", 1.0)
     pf = metrics.get("profit_factor", 0.0)
-    reasons: list[str] = []
+    n_trades = metrics.get("trades_count")
 
-    deployable_ok = (sharpe >= 0.7) and (mdd <= 0.10) and (pf >= 1.10)
-    review_ok = (sharpe >= 0.5) and (mdd <= 0.20) and (pf >= 1.00)
-
-    if deployable_ok:
-        reasons.append(f"Sharpe {sharpe:.2f} >= 0.70")
-        reasons.append(f"Max drawdown {mdd:.1%} <= 10%")
-        reasons.append(f"Profit factor {pf:.2f} >= 1.10")
-        return VERDICT_DEPLOYABLE, reasons
-
-    if review_ok:
-        reasons.append(f"Sharpe {sharpe:.2f} in [0.50, 0.70)")
-        reasons.append(f"Max drawdown {mdd:.1%} in (10%, 20%]")
-        reasons.append(f"Profit factor {pf:.2f} in [1.00, 1.10)")
-        return VERDICT_NEEDS_REVISION, reasons
-
-    # UNUSABLE — identify each failing dimension
+    # UNUSABLE — any hard failure
+    hard: list[str] = []
     if sharpe < 0.5:
-        reasons.append(f"Sharpe {sharpe:.2f} < 0.50 (no risk-adjusted edge)")
+        hard.append(f"Sharpe {sharpe:.2f} < 0.50 (no risk-adjusted edge)")
     if mdd > 0.20:
-        reasons.append(f"Max drawdown {mdd:.1%} > 20% (capital preservation failure)")
+        hard.append(f"Max drawdown {mdd:.1%} > 20% (capital preservation failure)")
     if pf < 1.00:
-        reasons.append(f"Profit factor {pf:.2f} < 1.00 (losing strategy)")
-    if not reasons:
-        reasons.append("Metrics fall below FOTSO acceptance thresholds.")
-    return VERDICT_UNUSABLE, reasons
+        hard.append(f"Profit factor {pf:.2f} < 1.00 (losing strategy)")
+    if hard:
+        return VERDICT_UNUSABLE, hard
+
+    # NEEDS REVISION — every soft failure is reported, nothing else
+    soft: list[str] = []
+    if sharpe < 0.7:
+        soft.append(f"Sharpe {sharpe:.2f} in [0.50, 0.70)")
+    if mdd > 0.10:
+        soft.append(f"Max drawdown {mdd:.1%} in (10%, 20%]")
+    if pf < 1.10:
+        soft.append(f"Profit factor {pf:.2f} in [1.00, 1.10)")
+    if n_trades is not None and n_trades < MIN_TRADES_FOR_DEPLOYABLE:
+        soft.append(
+            f"Only {n_trades} trades < {MIN_TRADES_FOR_DEPLOYABLE} "
+            "(sample too small to tell edge from luck)"
+        )
+    if soft:
+        return VERDICT_NEEDS_REVISION, soft
+
+    return VERDICT_DEPLOYABLE, [
+        f"Sharpe {sharpe:.2f} >= 0.70",
+        f"Max drawdown {mdd:.1%} <= 10%",
+        f"Profit factor {pf:.2f} >= 1.10",
+    ]
 
 
 # ──────────────────────────────────────────────────────────────────────
